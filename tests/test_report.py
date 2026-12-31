@@ -15,13 +15,16 @@ from zhihu_forecast.report_site import write_site
 from zhihu_forecast.store import Store
 
 
-def prediction(claim, target, evidence=None, criterion="以官方发布为准"):
+def prediction(
+    claim, target, evidence=None, criterion="以官方发布为准", verifiable=True
+):
     return Prediction(
         claim=claim,
         evidence=evidence or f"我预计{target}正式上线。",
         target_time=target,
         condition=None,
         resolution_criterion=criterion,
+        verifiable=verifiable,
     )
 
 
@@ -198,6 +201,33 @@ class ReportTest(unittest.TestCase):
         self.assertIn("预测一", html)
         self.assertIn("预测二", html)
         self.assertIn("届时会同步发布新版。", html)
+
+    def test_predictions_marked_unverifiable_are_excluded(self):
+        item = Prediction(
+            claim="技术迭代对行业的影响明年会开始显现。",
+            evidence=["技术迭代对行业的影响明年会开始显现。"],
+            target_time="明年",
+            condition=None,
+            resolution_criterion="到明年，技术迭代对行业的影响是否开始显现。",
+            verifiable=False,
+        )
+        record = Analysis(
+            post=Post(
+                url=HttpUrl("https://www.zhihu.com/answer/10"),
+                text="技术迭代对行业的影响明年会开始显现。",
+                published_at=datetime.fromisoformat("2026-12-31T00:00:00+00:00"),
+                evidence_scope="summary",
+            ),
+            observed_at=datetime.fromisoformat("2026-12-31T00:00:00+00:00"),
+            model="fixture",
+            extraction=Extraction(status="prediction", predictions=[item]),
+        )
+        self.assertEqual(report_items([record], date(2026, 12, 31)), [])
+        legacy = Prediction.model_validate_json(
+            '{"claim":"旧记录","evidence":["旧记录"],"target_time":"明年",'
+            '"condition":null,"resolution_criterion":"以官方发布为准"}'
+        )
+        self.assertFalse(legacy.verifiable)
 
     def test_analysis_drops_unqualified_predictions_before_storing(self):
         class FakeDeepSeek:

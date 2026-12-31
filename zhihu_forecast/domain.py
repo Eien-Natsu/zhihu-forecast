@@ -60,6 +60,7 @@ class Prediction(Contract):
     target_time: NonBlank | None
     condition: NonBlank | None
     resolution_criterion: NonBlank | None
+    verifiable: bool
 
     @field_validator("evidence", mode="before")
     @classmethod
@@ -67,6 +68,13 @@ class Prediction(Contract):
         if isinstance(value, str):
             return [value]
         return value
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_legacy_verifiable(cls, data):
+        if isinstance(data, dict) and "verifiable" not in data:
+            return {**data, "verifiable": False}
+        return data
 
 
 class Extraction(Contract):

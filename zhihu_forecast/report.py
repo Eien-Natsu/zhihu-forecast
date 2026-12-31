@@ -141,7 +141,7 @@ def prediction_due(prediction: Prediction, post) -> date | None:
 
 
 def accepted_due(prediction: Prediction, post, observed_at: datetime) -> date | None:
-    if prediction.resolution_criterion is None:
+    if prediction.resolution_criterion is None or not prediction.verifiable:
         return None
     due = prediction_due(prediction, post)
     if due is None or due > one_year_later(source_date(post, observed_at)):
