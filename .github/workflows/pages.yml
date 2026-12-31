@@ -1,0 +1,141 @@
+name: Publish forecast reports
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 23 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: forecast-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'schedule' || vars.FORECAST_COLLECT == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    env:
+      FORECAST_DB: ${{ runner.temp }}/forecasts.sqlite3
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: '0.9.18'
+          python-version: '3.13'
+          enable-cache: false
+
+      - name: Test
+        run: uv run --locked python -m unittest discover -s tests
+
+      - name: Find the most recent history
+        id: history
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          artifact=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/artifacts?name=forecast-state&per_page=100" \
+            --jq '[.[].artifacts[] | select(.workflow_run.head_branch == "main" and .workflow_run.repository_id == .workflow_run.head_repository_id)] | max_by([.created_at, .id]) // empty')
+          if [[ -z "$artifact" ]]; then
+            exit 0
+          fi
+          if jq -e '.expired' <<<"$artifact" >/dev/null; then
+            echo "::error::Forecast history expired. Restore the encrypted archive before collecting again."
+            exit 1
+          fi
+          run_id=$(jq -er '.workflow_run.id' <<<"$artifact")
+          created_at=$(jq -er '.created_at' <<<"$artifact")
+          gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name forecast-state --dir "$RUNNER_TEMP/forecast-state"
+          echo "collected_at=$created_at" >> "$GITHUB_OUTPUT"
+
+      - name: Decrypt history
+        if: steps.history.outputs.collected_at != ''
+        env:
+          FORECAST_STATE_KEY: ${{ secrets.FORECAST_STATE_KEY }}
+        run: |
+          : "${FORECAST_STATE_KEY:?Missing FORECAST_STATE_KEY Actions secret}"
+          umask 077
+          printf '%s\n' "$FORECAST_STATE_KEY" | gpg --quiet --batch --pinentry-mode loopback --passphrase-fd 0 \
+            --output "$FORECAST_DB" --decrypt "$RUNNER_TEMP/forecast-state/forecasts.sqlite3.gpg"
+
+      - name: Collect forecasts
+        id: collect
+        if: vars.FORECAST_COLLECT == 'true' && github.event_name != 'push'
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          ZHIHU_ACCESS_SECRET: ${{ secrets.ZHIHU_ACCESS_SECRET }}
+          FORECAST_STATE_KEY: ${{ secrets.FORECAST_STATE_KEY }}
+          LAST_COLLECTION: ${{ steps.history.outputs.collected_at }}
+        run: |
+          set -euo pipefail
+          : "${DEEPSEEK_API_KEY:?Missing DEEPSEEK_API_KEY Actions secret}"
+          : "${ZHIHU_ACCESS_SECRET:?Missing ZHIHU_ACCESS_SECRET Actions secret}"
+          : "${FORECAST_STATE_KEY:?Missing FORECAST_STATE_KEY Actions secret}"
+          umask 077
+          until=$(date -u +%s)
+          if [[ -n "$LAST_COLLECTION" ]]; then
+            last=$(date -u -d "$LAST_COLLECTION" +%s)
+            since=$((last - 6 * 3600))
+          else
+            since=$((until - 30 * 3600))
+          fi
+          queries=(
+            --query '明年 预测'
+            --query '未来三年 预计'
+            --query '明年 降息'
+            --query '未来 房价'
+            --query '明年 人工智能'
+            --query '未来 量产'
+            --query '明年 就业'
+            --query '预计 新能源'
+            --query '明年 夺冠'
+          )
+          for field in CreateTime EditTime; do
+            uv run --locked python -m zhihu_forecast --db "$FORECAST_DB" scan \
+              --time-field "$field" --since "$since" --until "$until" "${queries[@]}" >/dev/null
+          done
+          printf '%s\n' "$FORECAST_STATE_KEY" | gpg --quiet --batch --pinentry-mode loopback --passphrase-fd 0 \
+            --symmetric --cipher-algo AES256 --output "$RUNNER_TEMP/forecasts.sqlite3.gpg" "$FORECAST_DB"
+
+      - name: Save encrypted history
+        if: steps.collect.outcome == 'success'
+        uses: actions/upload-artifact@v6
+        with:
+          name: forecast-state
+          path: ${{ runner.temp }}/forecasts.sqlite3.gpg
+          if-no-files-found: error
+          retention-days: 90
+          overwrite: true
+
+      - name: Build static reports
+        run: |
+          if [[ -f "$FORECAST_DB" ]]; then
+            uv run --locked python -m zhihu_forecast --db "$FORECAST_DB" report --output site
+          else
+            uv run --locked python -m zhihu_forecast report --empty --output site
+          fi
+
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment

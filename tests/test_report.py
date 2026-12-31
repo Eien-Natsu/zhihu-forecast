@@ -1,0 +1,101 @@
+import unittest
+from datetime import date, datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from pydantic import HttpUrl
+
+from zhihu_forecast.domain import Analysis, Extraction, Post, Prediction
+from zhihu_forecast.report import deadline, for_period, report_items
+from zhihu_forecast.report_site import write_site
+
+
+def prediction(claim, target, evidence=None):
+    return Prediction(
+        claim=claim,
+        evidence=evidence or f"我预计{target}正式上线。",
+        target_time=target,
+        condition=None,
+        resolution_criterion=None,
+    )
+
+
+def analysis(number, observed, claim, target, published=None):
+    item = prediction(claim, target)
+    return Analysis(
+        post=Post(
+            url=HttpUrl(f"https://www.zhihu.com/answer/{number}?tracking=private"),
+            text=item.evidence,
+            published_at=datetime.fromisoformat(published) if published else None,
+            evidence_scope="summary",
+        ),
+        observed_at=datetime.fromisoformat(observed),
+        model="fixture",
+        extraction=Extraction(status="prediction", predictions=[item]),
+    )
+
+
+class ReportTest(unittest.TestCase):
+    def test_deadline_uses_source_date_and_keeps_ambiguous_targets_unscheduled(self):
+        anchor = datetime.fromisoformat("2026-12-31T16:05:00+00:00")
+        cases = [
+            ("2026-12-31", None, date(2026, 12, 31)),
+            ("明年3月", anchor, date(2028, 3, 31)),
+            ("明年一季度", anchor, date(2028, 3, 31)),
+            ("2027年1月2日前", None, date(2027, 1, 2)),
+            ("2027年底前", None, date(2027, 12, 31)),
+            ("2027年前", None, None),
+            ("2027年上半年", None, date(2027, 6, 30)),
+            ("下周", anchor, date(2027, 1, 10)),
+            ("明年", None, None),
+            ("2027年2月30日", None, None),
+            ("最近几年", anchor, None),
+        ]
+        for target, published, expected in cases:
+            with self.subTest(target=target):
+                self.assertEqual(
+                    deadline(prediction("正式上线", target), published), expected
+                )
+
+        item = prediction("正式上线", "2027年", "我预计2027年左右正式上线。")
+        self.assertIsNone(deadline(item, anchor))
+        item = prediction("正式上线", "2027年", "我预计2027年下半年正式上线。")
+        self.assertIsNone(deadline(item, anchor))
+        item = prediction("正式上线", "2027年", "不知何时会正式上线。")
+        self.assertIsNone(deadline(item, anchor))
+
+    def test_reports_use_first_discovery_beijing_time_and_whole_week_deadlines(self):
+        day = date(2026, 12, 31)
+        old = analysis(1, "2026-12-13T00:00:00+00:00", "今天到期的旧预测", "2026-12-31")
+        recent = analysis(2, "2026-12-30T16:00:00+00:00", "跨午夜发现", "2027-01-02")
+        duplicate = analysis(
+            1, "2026-12-31T00:00:00+00:00", "今天到期的旧预测", "2026-12-31"
+        )
+        future = analysis(3, "2026-12-31T16:00:00+00:00", "明日才发现", "2027-01-02")
+        items = report_items([recent, duplicate, future, old], day)
+        daily = for_period(items, day, day)
+        weekly = for_period(items, date(2026, 12, 28), date(2027, 1, 3))
+        self.assertEqual([item.prediction.claim for item in daily.new], ["跨午夜发现"])
+        self.assertEqual(
+            [item.prediction.claim for item in daily.to_check], ["今天到期的旧预测"]
+        )
+        self.assertEqual(
+            [item.prediction.claim for item in weekly.to_check],
+            ["今天到期的旧预测", "跨午夜发现"],
+        )
+
+    def test_static_site_has_navigation_and_only_public_fields(self):
+        entry = analysis(1, "2026-12-31T00:00:00+00:00", "<测试标题>", "2026-12-31")
+        with TemporaryDirectory() as directory:
+            output = Path(directory)
+            write_site([entry], date(2026, 12, 31), output)
+            daily = (output / "index.html").read_text()
+            weekly = (output / "weekly.html").read_text()
+            self.assertIn('href="./index.html" aria-current="page"', daily)
+            self.assertIn('href="./weekly.html" aria-current="page"', weekly)
+            self.assertIn("2026年12月28日–2027年1月3日", weekly)
+            self.assertIn("&lt;测试标题&gt;", daily)
+            self.assertIn("https://www.zhihu.com/answer/1", daily)
+            self.assertNotIn(entry.post.text, daily)
+            self.assertNotIn("tracking=private", daily)
+            self.assertTrue((output / "report.css").is_file())

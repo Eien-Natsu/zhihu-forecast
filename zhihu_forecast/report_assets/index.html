@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>知乎预测$name</title>
+  <link rel="stylesheet" href="./report.css">
+</head>
+<body>
+  <a class="skip" href="#report">跳至报告</a>
+  <header class="top">
+    <div class="top-inner">
+      <a class="brand" href="./index.html">知乎预测</a>
+      <nav aria-label="报告周期">
+        <a href="./index.html"$day_current>日报</a>
+        <a href="./weekly.html"$week_current>周报</a>
+      </nav>
+    </div>
+  </header>
+  <main id="report">
+    <header class="intro">
+      <h1>预测$name</h1>
+      <p class="period">$period</p>
+      <p class="coverage">北京时间 · 统计截至 <time datetime="$date">$date</time></p>
+      $notice
+    </header>
+    <div class="panels">
+      $new
+      $due
+    </div>
+    <p class="footnote">新增按本项目首次发现时间统计。信息来自已采集的知乎内容。</p>
+  </main>
+</body>
+</html>
