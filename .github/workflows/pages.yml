@@ -22,7 +22,7 @@ jobs:
       contents: read
       actions: read
     env:
-      FORECAST_DB: ${{ runner.temp }}/forecasts.sqlite3
+      FORECAST_DB: ${{ github.workspace }}/forecasts.sqlite3
     steps:
       - uses: actions/checkout@v6
         with:
