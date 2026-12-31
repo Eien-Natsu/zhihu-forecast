@@ -104,6 +104,7 @@ class ReportTest(unittest.TestCase):
             self.assertNotIn(entry.post.text, daily)
             self.assertNotIn("tracking=private", daily)
             self.assertTrue((output / "report.css").is_file())
+            self.assertTrue((output / "report.js").is_file())
 
     def test_only_verifiable_near_term_dated_predictions_are_kept(self):
         observed = "2026-12-31T00:00:00+00:00"
@@ -142,6 +143,25 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(
             [item.prediction.claim for item in items], ["有明确日期"]
         )
+
+    def test_site_paginates_entries_in_pages_of_ten(self):
+        records = [
+            analysis(
+                number,
+                "2026-12-31T00:00:00+00:00",
+                f"预测 {number}",
+                "2026-12-31",
+            )
+            for number in range(23)
+        ]
+        with TemporaryDirectory() as directory:
+            output = Path(directory)
+            write_site(records, date(2026, 12, 31), output)
+            daily = (output / "index.html").read_text()
+        self.assertEqual(daily.count('<li class="entry">'), 20)
+        self.assertEqual(daily.count('<li class="entry" hidden>'), 26)
+        self.assertEqual(daily.count('class="pager"'), 2)
+        self.assertEqual(daily.count("第 <span data-current>1</span> / 3 页"), 2)
 
     def test_analysis_drops_unqualified_predictions_before_storing(self):
         class FakeDeepSeek:

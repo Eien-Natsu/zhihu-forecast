@@ -10,34 +10,28 @@ from .report import DAY, Report, ReportItem, for_period, report_items
 
 ASSETS = Path(__file__).with_name("report_assets")
 WEEKDAYS = "一二三四五六日"
+PAGE_SIZE = 10
 
 
 def format_day(value: date) -> str:
     return f"{value.month}月{value.day}日"
 
 
-def card(item: ReportItem, *, to_check: bool) -> str:
+def card(item: ReportItem, *, hidden: bool) -> str:
     prediction = item.prediction
     fields = [
         ("前提", prediction.condition),
         ("核验条件", prediction.resolution_criterion),
     ]
-    if to_check and prediction.resolution_criterion is None:
-        fields[1] = ("核验条件", "需人工确认")
     details = "".join(
         f"<div><dt>{label}</dt><dd>{escape(value)}</dd></div>"
         for label, value in fields
         if value
     )
-    deadline = (
-        f'<time datetime="{item.due.isoformat()}">{item.due.year}年{format_day(item.due)}</time>'
-        if item.due
-        else escape(prediction.target_time or "未给出")
-    )
-    if not item.due and prediction.target_time:
-        deadline += "（日期待确认）"
+    deadline = f'<time datetime="{item.due.isoformat()}">{item.due.year}年{format_day(item.due)}</time>'
+    hidden_attr = " hidden" if hidden else ""
     return f"""
-    <li class="entry">
+    <li class="entry"{hidden_attr}>
       <article>
         <h3>{escape(prediction.claim)}</h3>
         <dl><div><dt>预定核验</dt><dd>{deadline}</dd></div>{details}</dl>
@@ -51,8 +45,18 @@ def card(item: ReportItem, *, to_check: bool) -> str:
 
 def section(title: str, ident: str, items: list[ReportItem], empty: str) -> str:
     if items:
-        entries = "".join(card(item, to_check=ident == "due") for item in items)
+        entries = "".join(
+            card(item, hidden=index >= PAGE_SIZE) for index, item in enumerate(items)
+        )
         content = f'<ul class="entries">{entries}</ul>'
+        pages = (len(items) + PAGE_SIZE - 1) // PAGE_SIZE
+        if pages > 1:
+            content += f"""
+      <nav class="pager" aria-label="{title}分页">
+        <button type="button" data-action="prev" disabled>上一页</button>
+        <span class="pager-status" aria-live="polite">第 <span data-current>1</span> / {pages} 页</span>
+        <button type="button" data-action="next">下一页</button>
+      </nav>"""
     else:
         content = f'<p class="empty">{empty}</p>'
     return f"""
@@ -116,3 +120,4 @@ def write_site(
     (output / "index.html").write_text(daily, encoding="utf-8")
     (output / "weekly.html").write_text(weekly, encoding="utf-8")
     copyfile(ASSETS / "report.css", output / "report.css")
+    copyfile(ASSETS / "report.js", output / "report.js")

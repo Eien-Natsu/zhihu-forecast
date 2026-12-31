@@ -112,10 +112,33 @@ h2 { margin: 0; font-size: 20px; }
 .empty { margin: 0; padding: 24px 22px; color: var(--muted); }
 .footnote { padding-block: 22px 36px; line-height: 1.55; }
 
+.entry[hidden] { display: none; }
+.pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 22px;
+  border-top: 1px solid var(--line);
+}
+.pager button {
+  font: inherit;
+  font-size: 14px;
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+  color: var(--accent);
+  cursor: pointer;
+}
+.pager button:disabled { color: var(--muted); opacity: 0.5; cursor: default; }
+.pager button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.pager-status { color: var(--muted); font-size: 14px; }
+
 @media (max-width: 700px) {
   .top-inner, main { width: calc(100% - 32px); }
   .top-inner { min-height: 60px; }
   .intro { padding-block: 40px 28px; }
   .panels { grid-template-columns: minmax(0, 1fr); gap: 14px; }
-  .panel-title, .entry, .empty { padding-inline: 16px; }
+  .panel-title, .entry, .empty, .pager { padding-inline: 16px; }
 }
