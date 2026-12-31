@@ -1,22 +1,27 @@
+import io
 import unittest
+from contextlib import redirect_stdout
 from datetime import date, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from pydantic import HttpUrl
 
+from zhihu_forecast.__main__ import analyze
 from zhihu_forecast.domain import Analysis, Extraction, Post, Prediction
 from zhihu_forecast.report import deadline, for_period, report_items
 from zhihu_forecast.report_site import write_site
+from zhihu_forecast.store import Store
 
 
-def prediction(claim, target, evidence=None):
+def prediction(claim, target, evidence=None, criterion="以官方发布为准"):
     return Prediction(
         claim=claim,
         evidence=evidence or f"我预计{target}正式上线。",
         target_time=target,
         condition=None,
-        resolution_criterion=None,
+        resolution_criterion=criterion,
     )
 
 
@@ -99,3 +104,72 @@ class ReportTest(unittest.TestCase):
             self.assertNotIn(entry.post.text, daily)
             self.assertNotIn("tracking=private", daily)
             self.assertTrue((output / "report.css").is_file())
+
+    def test_only_verifiable_near_term_dated_predictions_are_kept(self):
+        observed = "2026-12-31T00:00:00+00:00"
+        cases = [
+            ("有明确日期", "2027年6月1日", "以官方发布为准", None, True),
+            ("超过一年", "2028年1月2日", "以官方发布为准", None, False),
+            ("没有核验条件", "2027年6月1日", None, None, False),
+            ("没有明确日期", "未来几年", "以官方发布为准", None, False),
+            (
+                "按发帖时间算超过一年",
+                "2026年6月1日",
+                "以官方发布为准",
+                "2025-01-01T00:00:00+00:00",
+                False,
+            ),
+        ]
+        records = []
+        for number, (claim, target, criterion, published, _) in enumerate(cases):
+            item = prediction(claim, target, criterion=criterion)
+            records.append(
+                Analysis(
+                    post=Post(
+                        url=HttpUrl(f"https://www.zhihu.com/answer/{number}"),
+                        text=item.evidence,
+                        published_at=(
+                            datetime.fromisoformat(published) if published else None
+                        ),
+                        evidence_scope="summary",
+                    ),
+                    observed_at=datetime.fromisoformat(observed),
+                    model="fixture",
+                    extraction=Extraction(status="prediction", predictions=[item]),
+                )
+            )
+        items = report_items(records, date(2026, 12, 31))
+        self.assertEqual(
+            [item.prediction.claim for item in items], ["有明确日期"]
+        )
+
+    def test_analysis_drops_unqualified_predictions_before_storing(self):
+        class FakeDeepSeek:
+            def extract(self, post):
+                return Extraction(
+                    status="prediction",
+                    predictions=[
+                        prediction("保留", "2027年6月1日"),
+                        prediction("过远期", "2028年1月2日"),
+                        prediction("无截止日期", "未来几年"),
+                    ],
+                )
+
+        post = Post(
+            url=HttpUrl("https://www.zhihu.com/answer/1"),
+            text="我预计2027年6月1日、2028年1月2日和未来几年正式上线。",
+            evidence_scope="summary",
+        )
+        with (
+            Store(":memory:") as store,
+            patch("zhihu_forecast.__main__.datetime") as clock,
+            redirect_stdout(io.StringIO()),
+        ):
+            clock.now.return_value = datetime.fromisoformat("2026-12-31T00:00:00+00:00")
+            analyze([post], store, FakeDeepSeek())
+            saved = list(store.records(None))
+        self.assertEqual(len(saved), 1)
+        record = Analysis.model_validate_json(saved[0])
+        self.assertEqual(
+            [item.claim for item in record.extraction.predictions], ["保留"]
+        )

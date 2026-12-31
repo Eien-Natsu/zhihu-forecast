@@ -1,7 +1,7 @@
 import re
 from calendar import monthrange
 from collections.abc import Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from unicodedata import normalize
 from urllib.parse import urlsplit
@@ -124,12 +124,37 @@ def deadline(prediction: Prediction, anchor: datetime | None) -> date | None:
         return None
 
 
+def source_date(post, observed_at) -> date:
+    anchor = post.published_at or post.created_at or observed_at
+    return anchor.astimezone(REPORT_TZ).date()
+
+
+def one_year_later(day: date) -> date:
+    try:
+        return day.replace(year=day.year + 1)
+    except ValueError:
+        return date(day.year + 1, 2, 28)
+
+
+def prediction_due(prediction: Prediction, post) -> date | None:
+    return deadline(prediction, post.published_at or post.created_at)
+
+
+def accepted_due(prediction: Prediction, post, observed_at: datetime) -> date | None:
+    if prediction.resolution_criterion is None:
+        return None
+    due = prediction_due(prediction, post)
+    if due is None or due > one_year_later(source_date(post, observed_at)):
+        return None
+    return due
+
+
 @dataclass(frozen=True)
 class ReportItem:
     prediction: Prediction
     source_url: str
     discovered: date
-    due: date | None
+    due: date
 
 
 @dataclass(frozen=True)
@@ -150,18 +175,17 @@ def report_items(records: Iterable[Analysis], report_date: date) -> list[ReportI
         url = urlsplit(str(post.url))
         source_url = f"{url.scheme}://{url.netloc.rsplit('@', 1)[-1]}{url.path}"
         for prediction in record.extraction.predictions:
+            due = accepted_due(prediction, post, record.observed_at)
+            if due is None:
+                continue
             key = (
                 post.key,
                 compact(prediction.claim).rstrip("。！？.!?"),
                 compact(prediction.target_time),
                 compact(prediction.condition),
             )
-            # An edit timestamp cannot establish when the author wrote the prediction.
-            due = deadline(prediction, post.published_at or post.created_at)
             if key not in items:
                 items[key] = ReportItem(prediction, source_url, discovered, due)
-            elif items[key].due is None and due is not None:
-                items[key] = replace(items[key], due=due)
     return list(items.values())
 
 
@@ -172,7 +196,7 @@ def for_period(items: list[ReportItem], start: date, end: date) -> Report:
         reverse=True,
     )
     to_check = sorted(
-        (item for item in items if item.due is not None and start <= item.due <= end),
+        (item for item in items if start <= item.due <= end),
         key=lambda item: (item.due, item.discovered),
     )
     return Report(start, end, new, to_check)

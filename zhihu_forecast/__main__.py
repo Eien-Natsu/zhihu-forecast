@@ -12,8 +12,8 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from .deepseek import MODEL, DeepSeek
-from .domain import Analysis, AppError, Post
-from .report import REPORT_TZ
+from .domain import Analysis, AppError, Extraction, Post
+from .report import REPORT_TZ, accepted_due
 from .report_site import write_site
 from .store import Store
 from .zhihu import Zhihu, question_url
@@ -54,6 +54,16 @@ def analyze(posts: Iterable[Post], store: Store, deepseek: DeepSeek) -> None:
             extraction = deepseek.extract(post)
         except AppError as exc:
             raise AppError(f"{post.key} 抽取失败\n{exc}") from exc
+        kept = [
+            item
+            for item in extraction.predictions
+            if accepted_due(item, post, observed_at) is not None
+        ]
+        if len(kept) != len(extraction.predictions):
+            extraction = Extraction(
+                status="prediction" if kept else "no_prediction",
+                predictions=kept,
+            )
         analysis = Analysis(
             post=post, observed_at=observed_at, model=MODEL, extraction=extraction
         )
