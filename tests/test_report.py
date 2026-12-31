@@ -30,7 +30,7 @@ def analysis(number, observed, claim, target, published=None):
     return Analysis(
         post=Post(
             url=HttpUrl(f"https://www.zhihu.com/answer/{number}?tracking=private"),
-            text=item.evidence,
+            text="".join(item.evidence),
             published_at=datetime.fromisoformat(published) if published else None,
             evidence_scope="summary",
         ),
@@ -38,6 +38,10 @@ def analysis(number, observed, claim, target, published=None):
         model="fixture",
         extraction=Extraction(status="prediction", predictions=[item]),
     )
+
+
+def claims(groups):
+    return [item.prediction.claim for group in groups for item in group.predictions]
 
 
 class ReportTest(unittest.TestCase):
@@ -80,12 +84,10 @@ class ReportTest(unittest.TestCase):
         items = report_items([recent, duplicate, future, old], day)
         daily = for_period(items, day, day)
         weekly = for_period(items, date(2026, 12, 28), date(2027, 1, 3))
-        self.assertEqual([item.prediction.claim for item in daily.new], ["跨午夜发现"])
+        self.assertEqual(claims(daily.new), ["跨午夜发现"])
+        self.assertEqual(claims(daily.to_check), ["今天到期的旧预测"])
         self.assertEqual(
-            [item.prediction.claim for item in daily.to_check], ["今天到期的旧预测"]
-        )
-        self.assertEqual(
-            [item.prediction.claim for item in weekly.to_check],
+            claims(weekly.to_check),
             ["今天到期的旧预测", "跨午夜发现"],
         )
 
@@ -101,7 +103,7 @@ class ReportTest(unittest.TestCase):
             self.assertIn("2026年12月28日–2027年1月3日", weekly)
             self.assertIn("&lt;测试标题&gt;", daily)
             self.assertIn("https://www.zhihu.com/answer/1", daily)
-            self.assertNotIn(entry.post.text, daily)
+            self.assertIn("我预计2026-12-31正式上线。", daily)
             self.assertNotIn("tracking=private", daily)
             self.assertTrue((output / "report.css").is_file())
             self.assertTrue((output / "report.js").is_file())
@@ -128,7 +130,7 @@ class ReportTest(unittest.TestCase):
                 Analysis(
                     post=Post(
                         url=HttpUrl(f"https://www.zhihu.com/answer/{number}"),
-                        text=item.evidence,
+                        text="".join(item.evidence),
                         published_at=(
                             datetime.fromisoformat(published) if published else None
                         ),
@@ -162,6 +164,40 @@ class ReportTest(unittest.TestCase):
         self.assertEqual(daily.count('<li class="entry" hidden>'), 26)
         self.assertEqual(daily.count('class="pager"'), 2)
         self.assertEqual(daily.count("第 <span data-current>1</span> / 3 页"), 2)
+
+    def test_same_post_predictions_share_one_entry(self):
+        first = prediction(
+            "预测一",
+            "2027年6月1日",
+            ["我预计2027年6月1日上线。", "届时会同步发布新版。"],
+        )
+        second = prediction("预测二", "2027年7月1日")
+        post = Post(
+            url=HttpUrl("https://www.zhihu.com/answer/9"),
+            text="我预计2027年6月1日上线。届时会同步发布新版。我预计2027年7月1日正式上线。",
+            evidence_scope="full_text",
+        )
+        record = Analysis(
+            post=post,
+            observed_at=datetime.fromisoformat("2026-12-31T00:00:00+00:00"),
+            model="fixture",
+            extraction=Extraction(
+                status="prediction", predictions=[first, second]
+            ),
+        )
+        items = report_items([record], date(2026, 12, 31))
+        daily = for_period(items, date(2026, 12, 31), date(2026, 12, 31))
+        self.assertEqual(len(items), 2)
+        self.assertEqual(len(daily.new), 1)
+        self.assertEqual(claims(daily.new), ["预测一", "预测二"])
+        with TemporaryDirectory() as directory:
+            output = Path(directory)
+            write_site([record], date(2026, 12, 31), output)
+            html = (output / "index.html").read_text()
+        self.assertEqual(html.count('class="source-link"'), 1)
+        self.assertIn("预测一", html)
+        self.assertIn("预测二", html)
+        self.assertIn("届时会同步发布新版。", html)
 
     def test_analysis_drops_unqualified_predictions_before_storing(self):
         class FakeDeepSeek:

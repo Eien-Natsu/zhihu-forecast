@@ -51,7 +51,7 @@ def deadline(prediction: Prediction, anchor: datetime | None) -> date | None:
     target = compact(prediction.target_time)
     if not target:
         return None
-    evidence = compact(prediction.evidence)
+    evidence = compact("\n".join(prediction.evidence))
     before, found, after = evidence.partition(target)
     if (
         not found
@@ -152,17 +152,25 @@ def accepted_due(prediction: Prediction, post, observed_at: datetime) -> date | 
 @dataclass(frozen=True)
 class ReportItem:
     prediction: Prediction
+    source_key: str
     source_url: str
     discovered: date
     due: date
 
 
 @dataclass(frozen=True)
+class ReportGroup:
+    source_key: str
+    source_url: str
+    predictions: tuple[ReportItem, ...]
+
+
+@dataclass(frozen=True)
 class Report:
     start: date
     end: date
-    new: list[ReportItem]
-    to_check: list[ReportItem]
+    new: list[ReportGroup]
+    to_check: list[ReportGroup]
 
 
 def report_items(records: Iterable[Analysis], report_date: date) -> list[ReportItem]:
@@ -185,8 +193,20 @@ def report_items(records: Iterable[Analysis], report_date: date) -> list[ReportI
                 compact(prediction.condition),
             )
             if key not in items:
-                items[key] = ReportItem(prediction, source_url, discovered, due)
+                items[key] = ReportItem(
+                    prediction, post.key, source_url, discovered, due
+                )
     return list(items.values())
+
+
+def group_by_source(items: Iterable[ReportItem]) -> list[ReportGroup]:
+    groups: dict[str, list[ReportItem]] = {}
+    for item in items:
+        groups.setdefault(item.source_key, []).append(item)
+    return [
+        ReportGroup(key, entries[0].source_url, tuple(entries))
+        for key, entries in groups.items()
+    ]
 
 
 def for_period(items: list[ReportItem], start: date, end: date) -> Report:
@@ -199,4 +219,4 @@ def for_period(items: list[ReportItem], start: date, end: date) -> Report:
         (item for item in items if start <= item.due <= end),
         key=lambda item: (item.due, item.discovered),
     )
-    return Report(start, end, new, to_check)
+    return Report(start, end, group_by_source(new), group_by_source(to_check))

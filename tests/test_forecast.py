@@ -29,11 +29,26 @@ class ForecastTest(unittest.TestCase):
             '{"status":"prediction","predictions":[{"claim":"明年量产","evidence":"明年会量产。",'
             '"target_time":"明年","condition":null,"resolution_criterion":null}]}'
         )
+        self.assertEqual(extraction.predictions[0].evidence, ["明年会量产。"])
         extraction.check_evidence(post())
         with self.assertRaisesRegex(AppError, "连续原句"):
             extraction.check_evidence(post("明年有希望量产。"))
         with self.assertRaises(ValidationError):
             Extraction(status="prediction", predictions=[])
+
+    def test_multiple_predictions_and_evidence_quotes_in_one_post(self):
+        extraction = Extraction.model_validate_json(
+            '{"status":"prediction","predictions":['
+            '{"claim":"明年量产","evidence":["明年会量产。","预计二月发布。"],'
+            '"target_time":"明年","condition":null,"resolution_criterion":null},'
+            '{"claim":"后年降价","evidence":["后年降价两成。"],'
+            '"target_time":"后年","condition":null,"resolution_criterion":null}]}'
+        )
+        text = "明年会量产。预计二月发布。后年降价两成。"
+        extraction.check_evidence(post(text))
+        self.assertEqual(len(extraction.predictions), 2)
+        with self.assertRaisesRegex(AppError, "连续原句"):
+            extraction.check_evidence(post("明年会量产。"))
 
     def test_deduplication_preserves_changed_versions(self):
         original = post()

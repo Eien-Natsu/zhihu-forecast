@@ -7,8 +7,10 @@ from pydantic import (
     AwareDatetime,
     BaseModel,
     ConfigDict,
+    Field,
     HttpUrl,
     StringConstraints,
+    field_validator,
     model_validator,
 )
 
@@ -54,10 +56,17 @@ class Post(Contract):
 
 class Prediction(Contract):
     claim: NonBlank
-    evidence: NonBlank
+    evidence: list[NonBlank] = Field(min_length=1)
     target_time: NonBlank | None
     condition: NonBlank | None
     resolution_criterion: NonBlank | None
+
+    @field_validator("evidence", mode="before")
+    @classmethod
+    def accept_legacy_evidence(cls, value):
+        if isinstance(value, str):
+            return [value]
+        return value
 
 
 class Extraction(Contract):
@@ -72,8 +81,9 @@ class Extraction(Contract):
 
     def check_evidence(self, post: Post) -> None:
         for item in self.predictions:
-            if item.evidence not in post.title and item.evidence not in post.text:
-                raise AppError("DeepSeek 返回的证据并非标题或文本中的连续原句")
+            for quote in item.evidence:
+                if quote not in post.title and quote not in post.text:
+                    raise AppError("DeepSeek 返回的证据并非标题或文本中的连续原句")
 
 
 class Analysis(Contract):
