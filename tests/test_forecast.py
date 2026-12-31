@@ -50,6 +50,14 @@ class ForecastTest(unittest.TestCase):
         with self.assertRaisesRegex(AppError, "连续原句"):
             extraction.check_evidence(post("明年会量产。"))
 
+    def test_extra_model_fields_are_ignored(self):
+        extraction = Extraction.model_validate_json(
+            '{"status":"prediction","predictions":[{"claim":"明年量产",'
+            '"evidence":["明年会量产。"],"target_time":"明年","condition":null,'
+            '"resolution_criterion":null,"verifiable":true,"verifiable_note":"说明"}]}'
+        )
+        self.assertTrue(extraction.predictions[0].verifiable)
+
     def test_deduplication_preserves_changed_versions(self):
         original = post()
         duplicate = original.model_copy(

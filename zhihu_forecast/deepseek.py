@@ -19,7 +19,7 @@ claim 是保留语义的简述；evidence 是支持该预测的原句数组，�
 verifiable 表示能否仅凭公开、可查的事实明确判定预测真假：判定条件包含具体事件、对象、数量、阈值或可核验结果时为 true；
 只是“产生影响”“开始显现”“取得进展”“发生变化”“趋势加强”等模糊表述，或只能靠主观评价的，为 false。
 resolution_criterion 仅在 verifiable 为 true 时填写，写出第三方可据此查证的判定条件；否则用 null。其余无内容的可空字段用 null。
-只输出符合 schema 的 JSON。"""
+只输出符合 schema 的 JSON，不要添加 schema 之外的说明字段。"""
 
 
 class DeepSeek:

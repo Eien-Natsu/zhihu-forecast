@@ -55,6 +55,8 @@ class Post(Contract):
 
 
 class Prediction(Contract):
+    model_config = ConfigDict(strict=True, extra="ignore", hide_input_in_errors=True)
+
     claim: NonBlank
     evidence: list[NonBlank] = Field(min_length=1)
     target_time: NonBlank | None
